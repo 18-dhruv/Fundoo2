@@ -61,6 +61,22 @@
     
     },
     {
+      "Key": "notes-root-route",
+      "UpstreamPathTemplate": "/api/notes",
+      "UpstreamHttpMethod": [ "GET", "POST" ],
+      "DownstreamPathTemplate": "/api/notes",
+      "DownstreamScheme": "https",
+      "DownstreamHostAndPorts": [ { "Host": "localhost", "Port": 7002 } ]
+    },
+    {
+      "Key": "labels-root-route",
+      "UpstreamPathTemplate": "/api/labels",
+      "UpstreamHttpMethod": [ "GET", "POST" ],
+      "DownstreamPathTemplate": "/api/labels",
+      "DownstreamScheme": "https",
+      "DownstreamHostAndPorts": [ { "Host": "localhost", "Port": 7002 } ]
+    },
+    {
       "Key": "labels-route",
       "UpstreamPathTemplate": "/api/labels/{everything}",
       "UpstreamHttpMethod": [

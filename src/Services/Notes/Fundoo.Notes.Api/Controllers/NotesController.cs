@@ -128,10 +128,13 @@ namespace Fundoo.Notes.Api.Controllers
                 UserId = userId,
                 Title = request.Title.Trim(),
                 Content = request.Content,
-                Color = request.Color,
-                IsPinned = request.IsPinned,
-                IsArchived = false,
-                IsTrashed = false
+                Configuration = new NoteConfiguration
+                {
+                    Color = request.Color,
+                    IsPinned = request.IsPinned,
+                    IsArchived = false,
+                    IsTrashed = false
+                }
             };
             var recipientEmail = User.FindFirst(ClaimTypes.Email)?.Value
                 ?? User.FindFirst("email")?.Value;
@@ -196,8 +199,11 @@ namespace Fundoo.Notes.Api.Controllers
                 UserId = userId,
                 Title = request.Title.Trim(),
                 Content = request.Content,
-                Color = request.Color,
-                IsPinned = request.IsPinned
+                Configuration = new NoteConfiguration
+                {
+                    Color = request.Color,
+                    IsPinned = request.IsPinned
+                }
             };
 
             try
@@ -367,10 +373,10 @@ namespace Fundoo.Notes.Api.Controllers
                 UserId = note.UserId,
                 Title = note.Title,
                 Content = note.Content,
-                Color = note.Color,
-                IsPinned = note.IsPinned,
-                IsArchived = note.IsArchived,
-                IsTrashed = note.IsTrashed,
+                Color = note.Configuration.Color,
+                IsPinned = note.Configuration.IsPinned,
+                IsArchived = note.Configuration.IsArchived,
+                IsTrashed = note.Configuration.IsTrashed,
                 CreatedAtUtc = note.CreatedAtUtc,
                 UpdatedAtUtc = note.UpdatedAtUtc,
 

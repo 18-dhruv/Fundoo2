@@ -36,22 +36,21 @@ public sealed class NotesServiceTests
         var note = new Note
         {
             Title = "  Grocery list  ",
-            IsArchived = true,
-            IsTrashed = true
+            Configuration = new NoteConfiguration { IsArchived = true, IsTrashed = true }
         };
 
         await _service.CreateAsync(note);
 
         Assert.That(note.Title, Is.EqualTo("  Grocery list  "));
-        Assert.That(note.IsArchived, Is.False);
-        Assert.That(note.IsTrashed, Is.False);
+        Assert.That(note.Configuration.IsArchived, Is.False);
+        Assert.That(note.Configuration.IsTrashed, Is.False);
         Assert.That(_repository.CreateCalls, Is.EqualTo(1));
     }
 
     [Test]
     public async Task UpdateAsync_RejectsNotesInTrash()
     {
-        var existing = new Note { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Title = "Old", IsTrashed = true };
+        var existing = new Note { Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Title = "Old", Configuration = new NoteConfiguration { IsTrashed = true } };
         _repository.Notes.Add(existing);
 
         var updated = await _service.UpdateAsync(new Note
@@ -85,16 +84,15 @@ public sealed class NotesServiceTests
         {
             Id = Guid.NewGuid(),
             UserId = Guid.NewGuid(),
-            IsTrashed = true,
-            IsArchived = true
+            Configuration = new NoteConfiguration { IsTrashed = true, IsArchived = true }
         };
         _repository.Notes.Add(note);
 
         var restored = await _service.SetTrashedAsync(note.Id, note.UserId, false);
 
         Assert.That(restored, Is.True);
-        Assert.That(note.IsTrashed, Is.False);
-        Assert.That(note.IsArchived, Is.False);
+        Assert.That(note.Configuration.IsTrashed, Is.False);
+        Assert.That(note.Configuration.IsArchived, Is.False);
         Assert.That(_repository.UpdateCalls, Is.EqualTo(1));
     }
 
@@ -116,11 +114,11 @@ public sealed class NotesServiceTests
         public Task<IReadOnlyList<Note>> GetAllAsync(Guid userId, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId).ToList());
         public Task<IReadOnlyList<Note>> GetActiveAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && !n.IsArchived && !n.IsTrashed).ToList());
+            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && !n.Configuration.IsArchived && !n.Configuration.IsTrashed).ToList());
         public Task<IReadOnlyList<Note>> GetArchivedAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && n.IsArchived && !n.IsTrashed).ToList());
+            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && n.Configuration.IsArchived && !n.Configuration.IsTrashed).ToList());
         public Task<IReadOnlyList<Note>> GetTrashedAsync(Guid userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && n.IsTrashed).ToList());
+            Task.FromResult<IReadOnlyList<Note>>(Notes.Where(n => n.UserId == userId && n.Configuration.IsTrashed).ToList());
         public Task<Note> CreateAsync(Note note, CancellationToken cancellationToken = default)
         {
             CreateCalls++;

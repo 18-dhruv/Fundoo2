@@ -53,8 +53,8 @@ namespace Fundoo.Notes.Application.Services
             ValidateTitle(note.Title);
 
             // A newly created note starts as active.
-            note.IsArchived = false;
-            note.IsTrashed = false;
+            note.Configuration.IsArchived = false;
+            note.Configuration.IsTrashed = false;
 
             return await _notesRepository.CreateAsync(
                 note, cancellationToken);
@@ -73,14 +73,14 @@ namespace Fundoo.Notes.Application.Services
                 return false;
 
             // Do not allow normal editing of trashed notes.
-            if (existingNote.IsTrashed)
+            if (existingNote.Configuration.IsTrashed)
                 return false;
 
             // Update only editable fields.
             existingNote.Title = note.Title.Trim();
             existingNote.Content = note.Content;
-            existingNote.Color = note.Color;
-            existingNote.IsPinned = note.IsPinned;
+            existingNote.Configuration.Color = note.Configuration.Color;
+            existingNote.Configuration.IsPinned = note.Configuration.IsPinned;
 
             return await _notesRepository.UpdateAsync(
                 existingNote, cancellationToken);
@@ -96,10 +96,10 @@ namespace Fundoo.Notes.Application.Services
                 return false;
 
             // Trashed notes must be restored before archiving.
-            if (note.IsTrashed)
+            if (note.Configuration.IsTrashed)
                 return false;
 
-            note.IsArchived = isArchived;
+            note.Configuration.IsArchived = isArchived;
 
             return await _notesRepository.UpdateAsync(
                 note, cancellationToken);
@@ -117,13 +117,13 @@ namespace Fundoo.Notes.Application.Services
             if (isTrashed)
             {
                 // Move the note to trash.
-                note.IsTrashed = true;
+                note.Configuration.IsTrashed = true;
             }
             else
             {
                 // Restore the note to the active list.
-                note.IsTrashed = false;
-                note.IsArchived = false;
+                note.Configuration.IsTrashed = false;
+                note.Configuration.IsArchived = false;
             }
 
             return await _notesRepository.UpdateAsync(
@@ -137,7 +137,7 @@ namespace Fundoo.Notes.Application.Services
                 noteId, userId, cancellationToken);
 
             // Missing notes and non-trashed notes cannot be deleted.
-            if (note is null || !note.IsTrashed)
+            if (note is null || !note.Configuration.IsTrashed)
                 return false;
 
             return await _notesRepository.DeleteAsync(

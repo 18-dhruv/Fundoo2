@@ -20,7 +20,7 @@ NOTES_DB="${NOTES_DB:-fundoo_notes}"
 EF_VERSION="8.0.11"   # matches Npgsql.EntityFrameworkCore.PostgreSQL / EF Core in the User service
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-NET_ARGS=()
+NET_ARGS=()   # expanded as ${NET_ARGS[@]+...} so an empty array works under set -u on macOS bash 3.2
 [ -n "${DOCKER_NETWORK:-}" ] && NET_ARGS=(--network "$DOCKER_NETWORK")
 
 # Npgsql spells SSL modes in PascalCase.
@@ -33,7 +33,7 @@ echo "==> [1/2] EF Core migrations -> $PG_HOST/$USER_DB"
 # The repo is mounted read-only and copied inside the container, so the build never leaves
 # root-owned bin/obj folders in the Jenkins workspace. Jwt/Redis values are placeholders: the User API's startup code requires them to build its host,
 # but migrations never use them.
-docker run --rm "${NET_ARGS[@]}" \
+docker run --rm ${NET_ARGS[@]+"${NET_ARGS[@]}"} \
   -v "$REPO/src":/repo/src:ro \
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
   -e ConnectionStrings__UserDb \
@@ -53,7 +53,7 @@ docker run --rm "${NET_ARGS[@]}" \
 
 echo "==> [2/2] Notes schema -> $PG_HOST/$NOTES_DB"
 export PGPASSWORD="$PG_PASSWORD"   # passed by name below so it never appears in the process list
-docker run --rm -i "${NET_ARGS[@]}" \
+docker run --rm -i ${NET_ARGS[@]+"${NET_ARGS[@]}"} \
   -e PGHOST="$PG_HOST" -e PGPORT="$PG_PORT" -e PGUSER="$PG_USER" -e PGPASSWORD \
   -e PGSSLMODE="$PG_SSLMODE" -e PGDATABASE="$NOTES_DB" \
   postgres:16-alpine psql -v ON_ERROR_STOP=1 -q < "$REPO/deploy/db/notes-db.sql"

@@ -12,7 +12,7 @@ using Fundoo.Observability;
 var builder = WebApplication.CreateBuilder(args);
 
 // OpenTelemetry (HTTP in, Npgsql, Kafka produce spans from KafkaNoteEventPublisher).
-builder.AddFundooObservability("fundoo-notes-api");
+builder.AddFundooObservability("fundoo-notes-api"); 
 
 var notesConnectionString =
     builder.Configuration.GetConnectionString("NotesDb");

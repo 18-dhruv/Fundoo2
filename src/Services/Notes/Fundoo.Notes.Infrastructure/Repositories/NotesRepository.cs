@@ -189,11 +189,11 @@ namespace Fundoo.Notes.Application.Repositories
             command.Parameters.AddWithValue("title", note.Title);
             command.Parameters.AddWithValue("content", note.Content);
 
-            command.Parameters.AddWithValue("color", (object?)note.Color ?? DBNull.Value);
+            command.Parameters.AddWithValue("color", (object?)note.Configuration.Color ?? DBNull.Value);
 
-            command.Parameters.AddWithValue("isPinned", note.IsPinned);
-            command.Parameters.AddWithValue("isArchived", note.IsArchived);
-            command.Parameters.AddWithValue("isTrashed", note.IsTrashed);
+            command.Parameters.AddWithValue("isPinned", note.Configuration.IsPinned);
+            command.Parameters.AddWithValue("isArchived", note.Configuration.IsArchived);
+            command.Parameters.AddWithValue("isTrashed", note.Configuration.IsTrashed);
             command.Parameters.AddWithValue("createdAtUtc", note.CreatedAtUtc);
             command.Parameters.AddWithValue("updatedAtUtc", note.UpdatedAtUtc);
 
@@ -232,11 +232,11 @@ namespace Fundoo.Notes.Application.Repositories
             command.Parameters.AddWithValue("title", note.Title);
             command.Parameters.AddWithValue("content", note.Content);
 
-            command.Parameters.AddWithValue("color", (object?)note.Color ?? DBNull.Value);
+            command.Parameters.AddWithValue("color", (object?)note.Configuration.Color ?? DBNull.Value);
 
-            command.Parameters.AddWithValue("isPinned", note.IsPinned);
-            command.Parameters.AddWithValue("isArchived", note.IsArchived);
-            command.Parameters.AddWithValue("isTrashed", note.IsTrashed);
+            command.Parameters.AddWithValue("isPinned", note.Configuration.IsPinned);
+            command.Parameters.AddWithValue("isArchived", note.Configuration.IsArchived);
+            command.Parameters.AddWithValue("isTrashed", note.Configuration.IsTrashed);
             command.Parameters.AddWithValue("updatedAtUtc", note.UpdatedAtUtc);
 
             int rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken);
@@ -353,15 +353,18 @@ namespace Fundoo.Notes.Application.Repositories
 
                 Content = reader.GetString(reader.GetOrdinal("content")),
 
-                Color = reader.IsDBNull(reader.GetOrdinal("color"))
-                    ? null
-                    : reader.GetString(reader.GetOrdinal("color")),
+                Configuration = new NoteConfiguration
+                {
+                    Color = reader.IsDBNull(reader.GetOrdinal("color"))
+                        ? null
+                        : reader.GetString(reader.GetOrdinal("color")),
 
-                IsPinned = reader.GetBoolean(reader.GetOrdinal("is_pinned")),
+                    IsPinned = reader.GetBoolean(reader.GetOrdinal("is_pinned")),
 
-                IsArchived = reader.GetBoolean(reader.GetOrdinal("is_archived")),
+                    IsArchived = reader.GetBoolean(reader.GetOrdinal("is_archived")),
 
-                IsTrashed = reader.GetBoolean(reader.GetOrdinal("is_trashed")),
+                    IsTrashed = reader.GetBoolean(reader.GetOrdinal("is_trashed"))
+                },
 
                 CreatedAtUtc = reader.GetDateTime(reader.GetOrdinal("created_at_utc")),
 
