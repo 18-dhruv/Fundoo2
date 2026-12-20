@@ -5,9 +5,12 @@
 #   * k8s secret fundoo/fundoo-secrets (connection strings, JWT key, SMTP, Google SSO placeholders)
 #   * Jenkins credential "azure-pg" (via /etc/jenkins-casc.env, applied on Jenkins restart)
 #   * k8s secret fundoo/signoz-backend (where the in-cluster OpenTelemetry Collector sends telemetry)
+#   * k8s secret fundoo/adx-backend (optional: also export telemetry to Azure Data Explorer)
 # Re-run any time to change values; the JWT signing key and internal secret are kept.
 # Only (re)point telemetry at SigNoz, without touching the other secrets:
 #   sudo SIGNOZ_ONLY=1 bash set-secrets.sh
+# Only turn the Azure Data Explorer export on, change it, or turn it off ("off" at the first prompt):
+#   sudo ADX_ONLY=1 bash set-secrets.sh
 set -euo pipefail
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
@@ -32,7 +35,46 @@ set_signoz() {
   echo "k8s secret signoz-backend updated (collector restarting)"
 }
 
+# Azure Data Explorer as a second telemetry backend (long-term retention + KQL), next to SigNoz.
+# Needs: an ADX cluster and database with the tables from deploy/observability/adx/setup.kql, and an
+# Entra app (service principal) with the "Database Ingestor" role on that database. See
+# deploy/observability/README.md. Blank keeps the current value; "off" removes the export.
+adx_get() { kubectl -n fundoo get secret adx-backend -o "jsonpath={.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
+set_adx() {
+  local cur_uri cur_db cur_tenant cur_client cur_secret
+  cur_uri=$(adx_get ADX_CLUSTER_URI); cur_db=$(adx_get ADX_DATABASE)
+  cur_tenant=$(adx_get ADX_TENANT_ID); cur_client=$(adx_get ADX_CLIENT_ID); cur_secret=$(adx_get ADX_CLIENT_SECRET)
+  read -rp "ADX cluster URI, e.g. https://<name>.<region>.kusto.windows.net (\"off\" to disable) [${cur_uri:-skip}]: " ADX_URI
+  if [ "$ADX_URI" = off ]; then
+    kubectl -n fundoo delete secret adx-backend --ignore-not-found >/dev/null
+    kubectl -n fundoo rollout restart deployment otel-collector >/dev/null 2>&1 || true
+    echo "ADX export disabled (collector restarting)"; return 0
+  fi
+  ADX_URI=${ADX_URI:-$cur_uri}
+  [ -n "$ADX_URI" ] || { echo "ADX not configured; telemetry goes to SigNoz only."; return 0; }
+  case "$ADX_URI" in https://*) ;; *) echo "ADX cluster URI must start with https://"; return 1;; esac
+  read -rp  "ADX database [${cur_db:-fundoo_telemetry}]: " ADX_DB; ADX_DB=${ADX_DB:-${cur_db:-fundoo_telemetry}}
+  read -rp  "Entra tenant ID [${cur_tenant:-}]: " ADX_TENANT; ADX_TENANT=${ADX_TENANT:-$cur_tenant}
+  read -rp  "Entra app (client) ID [${cur_client:-}]: " ADX_CLIENT; ADX_CLIENT=${ADX_CLIENT:-$cur_client}
+  read -rsp "Entra app client secret (blank keeps the current one): " ADX_SECRET; echo
+  ADX_SECRET=${ADX_SECRET:-$cur_secret}
+  [ -n "$ADX_TENANT" ] && [ -n "$ADX_CLIENT" ] && [ -n "$ADX_SECRET" ] \
+    || { echo "Tenant ID, client ID and client secret are all required"; return 1; }
+  kubectl create namespace fundoo --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n fundoo create secret generic adx-backend \
+    --from-literal=TELEMETRY_EXPORTERS="[otlp/signoz, azuredataexplorer]" \
+    --from-literal=ADX_CLUSTER_URI="$ADX_URI" \
+    --from-literal=ADX_DATABASE="$ADX_DB" \
+    --from-literal=ADX_TENANT_ID="$ADX_TENANT" \
+    --from-literal=ADX_CLIENT_ID="$ADX_CLIENT" \
+    --from-literal=ADX_CLIENT_SECRET="$ADX_SECRET" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n fundoo rollout restart deployment otel-collector >/dev/null 2>&1 || true
+  echo "k8s secret adx-backend updated (collector restarting; check: kubectl -n fundoo logs deploy/otel-collector)"
+}
+
 if [ "${SIGNOZ_ONLY:-}" = 1 ]; then set_signoz; exit 0; fi
+if [ "${ADX_ONLY:-}" = 1 ]; then set_adx; exit 0; fi
 
 : "${PG_HOST:?PG_HOST is required}" "${PG_USER:?PG_USER is required}"
 
@@ -81,6 +123,7 @@ if [ -f /etc/jenkins-casc.env ]; then
 fi
 
 set_signoz
+set_adx
 
 # Restart running services so they pick up the new secret (no-op before the first deploy).
 kubectl -n fundoo rollout restart deployment user-api notes-api notification-api >/dev/null 2>&1 || true

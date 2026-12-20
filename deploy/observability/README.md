@@ -85,3 +85,70 @@ Until the secret exists, the collector runs and drops what it can't deliver.
 
 SigNoz keeps traces and logs for 15 days and metrics for 30 days by default. Change this under
 **Settings → General → Retention**. With a 64 GB disk, 15 days of this app's volume is comfortable.
+
+## Optional: Azure Data Explorer next to SigNoz
+
+SigNoz is for debugging what's happening now: trace waterfalls, service map, errors and alerts. Azure Data
+Explorer (ADX) is for keeping telemetry for months and querying it with KQL, for example "p95 per route, week by
+week, for the last 6 months". The collector can send to both at once. The .NET services don't change.
+
+```
+services ─OTLP─► otel-collector (k3s) ─┬─► SigNoz VM   (always)
+                                       └─► ADX         (when the fundoo/adx-backend secret exists)
+```
+
+How it's wired: the collector config (`deploy/k8s/30-observability.yaml`) defines an `azuredataexplorer` exporter.
+Each pipeline exports to `${TELEMETRY_EXPORTERS}`, which defaults to `[otlp/signoz]`. The `adx-backend` secret sets
+it to `[otlp/signoz, azuredataexplorer]` and supplies the cluster and credentials. Without the secret, the ADX
+exporter is never started. Each exporter has its own queue and retries, so ADX being down or slow doesn't affect
+SigNoz.
+
+> The collector's ADX exporter is marked **unmaintained** upstream. It's included in the pinned
+> `otel/opentelemetry-collector-contrib:0.164.0` image and works there. Before upgrading the collector, check that
+> it's still shipped; if not, keep this pin for the collector or switch to Event Hubs → ADX ingestion.
+
+### 1. Create the cluster, database and collector identity (once)
+
+```bash
+# Same RG/LOC as deploy/AZURE_DEPLOY.md. Dev SKU = cheapest, no SLA; fine for this project.
+ADX=fundooadx$RANDOM; DB=fundoo_telemetry
+az extension add -n kusto
+az kusto cluster create -g $RG -n $ADX -l $LOC --sku name="Dev(No SLA)_Standard_E2a_v4" tier="Basic"
+az kusto database create -g $RG --cluster-name $ADX --database-name $DB \
+  --read-write-database location=$LOC soft-delete-period=P365D hot-cache-period=P31D
+
+# Service principal for the collector: write-only ("Ingestor") on this one database.
+az ad sp create-for-rbac --name fundoo-otel-adx --query '{clientId:appId, secret:password, tenant:tenant}' -o json
+az kusto database-principal-assignment create -g $RG --cluster-name $ADX --database-name $DB \
+  --principal-assignment-name otel-collector --principal-type App --role Ingestor \
+  --principal-id <clientId> --tenant-id <tenant>
+az kusto cluster show -g $RG -n $ADX --query uri -o tsv     # https://<name>.<region>.kusto.windows.net
+```
+
+Keep the client secret out of Git and chat. You'll paste it into `set-secrets.sh` on the VM.
+
+A free ADX cluster (https://dataexplorer.azure.com/freecluster) also works for trying this out. Create the database
+there and give the same service principal **Ingestor** on it.
+
+### 2. Create the tables
+
+Open https://dataexplorer.azure.com, select the database, and run
+[`adx/setup.kql`](adx/setup.kql). It creates `OTELTraces`, `OTELLogs` and `OTELMetrics` in the shape the exporter
+writes, sets retention (traces 180 d, logs 90 d, metrics 365 d) and a 30-second ingestion batch.
+
+### 3. Turn the export on (on the k3s VM)
+
+```bash
+sudo ADX_ONLY=1 bash deploy/azure/set-secrets.sh
+# ADX cluster URI: https://<name>.<region>.kusto.windows.net ; database: fundoo_telemetry
+# tenant ID / client ID / client secret: from step 1
+sudo k3s kubectl -n fundoo logs deploy/otel-collector --tail=20    # no "azuredataexplorer" errors = working
+```
+
+Data appears within about a minute: `OTELTraces | take 10`. Example queries (RED per service per day, p95 per
+route over months, one trace's spans and logs together, Kafka outcomes, error-log volume) are in
+[`adx/queries.kql`](adx/queries.kql). To turn the export off again, run the same command and answer `off`.
+
+The VM only needs outbound HTTPS to `*.kusto.windows.net` and `login.microsoftonline.com`, which Azure allows by
+default. The same redacted data goes to ADX as to SigNoz: the in-process redactor and the collector's
+`attributes/scrub` processor run before every exporter.

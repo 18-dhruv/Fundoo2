@@ -1,0 +1,55 @@
+// Example KQL over Fundoo telemetry in Azure Data Explorer. Tables: deploy/observability/adx/setup.kql.
+// Values the exporter writes: SpanKind = "SPAN_KIND_SERVER" | "SPAN_KIND_CLIENT" | "SPAN_KIND_PRODUCER" |
+// "SPAN_KIND_CONSUMER" | "SPAN_KIND_INTERNAL"; SpanStatus = "STATUS_CODE_UNSET" | "STATUS_CODE_OK" |
+// "STATUS_CODE_ERROR". Attributes are dynamic: ResourceAttributes["service.name"], TraceAttributes["http.route"].
+
+// RED per service and day for the last 30 days (Rate, Errors, Duration) - from server spans.
+OTELTraces
+| where StartTime > ago(30d) and SpanKind == "SPAN_KIND_SERVER"
+| extend Service = tostring(ResourceAttributes["service.name"]), DurationMs = (EndTime - StartTime) / 1ms
+| summarize Requests = count(),
+            ErrorRatePct = round(100.0 * countif(SpanStatus == "STATUS_CODE_ERROR") / count(), 2),
+            P50Ms = percentile(DurationMs, 50), P95Ms = percentile(DurationMs, 95), P99Ms = percentile(DurationMs, 99)
+    by Service, Day = bin(StartTime, 1d)
+| order by Day asc, Service asc
+
+// p95 latency per route, week by week (is anything getting slower over months?)
+OTELTraces
+| where StartTime > ago(180d) and SpanKind == "SPAN_KIND_SERVER"
+| extend Route = strcat(tostring(TraceAttributes["http.request.method"]), " ", tostring(TraceAttributes["http.route"])),
+         DurationMs = (EndTime - StartTime) / 1ms
+| summarize P95Ms = percentile(DurationMs, 95), Requests = count() by Route, Week = startofweek(StartTime)
+| render timechart
+
+// Slowest 20 requests yesterday, with their trace IDs (open the same ID in SigNoz for the waterfall)
+OTELTraces
+| where StartTime between (startofday(ago(1d)) .. startofday(now())) and SpanKind == "SPAN_KIND_SERVER"
+| extend Service = tostring(ResourceAttributes["service.name"]), DurationMs = (EndTime - StartTime) / 1ms
+| top 20 by DurationMs desc
+| project StartTime, Service, SpanName, DurationMs, TraceID
+
+// Everything for one request: spans and logs of a trace ID, in time order
+let trace = "<trace-id>";
+union
+    (OTELTraces | where TraceID == trace
+        | project Time = StartTime, Service = tostring(ResourceAttributes["service.name"]), Kind = "span",
+                  Text = strcat(SpanName, " (", tostring((EndTime - StartTime) / 1ms), " ms) ", SpanStatus)),
+    (OTELLogs | where TraceID == trace
+        | project Time = Timestamp, Service = tostring(ResourceAttributes["service.name"]), Kind = "log",
+                  Text = strcat(SeverityText, ": ", Body))
+| order by Time asc
+
+// Kafka: messages per topic and outcome per day (fundoo.messaging.consumed counter; cumulative, so take deltas)
+OTELMetrics
+| where Timestamp > ago(30d) and MetricName == "fundoo.messaging.consumed"
+| extend Topic = tostring(MetricAttributes["messaging.destination.name"]), Outcome = tostring(MetricAttributes["outcome"]),
+         Pod = tostring(ResourceAttributes["k8s.pod.name"])
+| summarize Total = max(MetricValue) - min(MetricValue) by Topic, Outcome, Pod, Day = bin(Timestamp, 1d)
+| summarize Messages = sum(Total) by Topic, Outcome, Day
+| order by Day asc
+
+// Error log volume per service and hour, last 7 days
+OTELLogs
+| where Timestamp > ago(7d) and SeverityNumber >= 17   // 17+ = ERROR and FATAL
+| summarize Errors = count() by Service = tostring(ResourceAttributes["service.name"]), bin(Timestamp, 1h)
+| render timechart

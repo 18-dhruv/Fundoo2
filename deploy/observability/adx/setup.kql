@@ -1,0 +1,27 @@
+// Azure Data Explorer setup for Fundoo telemetry (run once, in the ADX web UI or Kusto Explorer,
+// with the database "fundoo_telemetry" selected - or whatever ADX_DATABASE you give set-secrets.sh).
+// Table shapes are the ones the OpenTelemetry Collector's azuredataexplorer exporter writes
+// (collector-contrib v0.164.0, exporter/azuredataexplorerexporter/README.md). Safe to re-run.
+
+// 1. Tables
+.create-merge table OTELTraces (TraceID:string, SpanID:string, ParentID:string, SpanName:string, SpanStatus:string, SpanStatusMessage:string, SpanKind:string, StartTime:datetime, EndTime:datetime, ResourceAttributes:dynamic, TraceAttributes:dynamic, Events:dynamic, Links:dynamic)
+
+.create-merge table OTELLogs (Timestamp:datetime, ObservedTimestamp:datetime, TraceID:string, SpanID:string, SeverityText:string, SeverityNumber:int, Body:string, ResourceAttributes:dynamic, LogsAttributes:dynamic)
+
+.create-merge table OTELMetrics (Timestamp:datetime, MetricName:string, MetricType:string, MetricUnit:string, MetricDescription:string, MetricValue:real, Host:string, ResourceAttributes:dynamic, MetricAttributes:dynamic)
+
+// 2. Retention: this is the point of ADX next to SigNoz - keep a long history cheaply.
+//    Hot cache = the most recent days kept on fast local SSD; older data stays queryable from cheaper storage.
+.alter-merge table OTELTraces  policy retention softdelete = 180d recoverability = disabled
+.alter-merge table OTELLogs    policy retention softdelete = 90d  recoverability = disabled
+.alter-merge table OTELMetrics policy retention softdelete = 365d recoverability = disabled
+.alter table OTELTraces  policy caching hot = 14d
+.alter table OTELLogs    policy caching hot = 7d
+.alter table OTELMetrics policy caching hot = 30d
+
+// 3. Queued ingestion batches for up to 5 minutes by default; seal batches after 30 s instead.
+.alter database ['fundoo_telemetry'] policy ingestionbatching '{"MaximumBatchingTimeSpan":"00:00:30","MaximumNumberOfItems":500,"MaximumRawDataSizeMB":256}'
+
+// 4. Access for the collector's Entra app (service principal). Replace both GUIDs.
+//    Ingestor = may write data, cannot read or change anything else.
+// .add database ['fundoo_telemetry'] ingestors ('aadapp=<client-id>;<tenant-id>') 'fundoo otel-collector'

@@ -33,6 +33,7 @@ flowchart LR
     subgraph vm2["Separate SigNoz VM"]
       sz[SigNoz ingester] --> ch[(ClickHouse)] --> ui[SigNoz UI :8080]
     end
+    col -. "optional: HTTPS, queued ingestion<br/>(secret fundoo/adx-backend)" .-> adx[(Azure Data Explorer<br/>long-term retention · KQL)]
 ```
 
 - **In process:** the OpenTelemetry .NET SDK creates spans, metrics and log records. A redaction processor
@@ -41,6 +42,9 @@ flowchart LR
 - **In k3s:** the services send to the `otel-collector` Service. The collector forwards to SigNoz on the separate VM.
   The SigNoz address is stored in a k8s secret, so moving to another backend (for example SigNoz Cloud) is a
   secret change, with no code or image change.
+- **Optional, alongside SigNoz:** the collector can also export to Azure Data Explorer for months of history and KQL
+  analytics. It's turned on by the `fundoo/adx-backend` secret (`ADX_ONLY=1 set-secrets.sh`). Setup and example
+  queries: `deploy/observability/README.md` → "Optional: Azure Data Explorer" and `deploy/observability/adx/`.
 
 ## 2. What was changed
 
@@ -208,6 +212,7 @@ flowchart LR
 | `DEPLOYMENT_ENVIRONMENT` | ASP.NET environment name, lower-cased | `deployment.environment`. |
 | `EmailSettings__SecureSocketOptions` | `StartTls` | `None` only for local Mailpit. |
 | Secret `fundoo/signoz-backend`: `SIGNOZ_OTLP_ENDPOINT`, `SIGNOZ_INSECURE`, `SIGNOZ_INGESTION_KEY` | unset (the collector drops data) | Where the collector forwards to. Written by `set-secrets.sh`. |
+| Secret `fundoo/adx-backend`: `TELEMETRY_EXPORTERS`, `ADX_CLUSTER_URI`, `ADX_DATABASE`, `ADX_TENANT_ID`, `ADX_CLIENT_ID`, `ADX_CLIENT_SECRET` | unset (SigNoz only) | Adds Azure Data Explorer as a second exporter. Written by `ADX_ONLY=1 set-secrets.sh`. |
 
 ## 7. How this was verified
 
@@ -232,3 +237,5 @@ flowchart LR
   not have masked messages. Keep using `RecordError` for new code.
 - Sampling is 100% (parent-based always-on). That is fine at this traffic level. Add a tail-sampling processor in
   the collector if volume grows.
+- The collector's Azure Data Explorer exporter is **unmaintained** upstream. It works in the pinned 0.164.0 image;
+  check it's still shipped before upgrading the collector.

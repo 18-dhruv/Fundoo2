@@ -3,6 +3,13 @@
 # optional secret "signoz-backend" (key SIGNOZ_OTLP_ENDPOINT, e.g. "10.0.0.5:4317" for SigNoz on a
 # separate VM), written by deploy/azure/set-secrets.sh - so the backend can change without code or image
 # changes. Until that secret exists the collector still runs and simply drops what it cannot deliver.
+#
+# Optional second backend: Azure Data Explorer (ADX) for long-term retention and KQL analytics. It is
+# off until the optional secret "adx-backend" exists (deploy/azure/set-secrets.sh, ADX_ONLY=1). That
+# secret sets TELEMETRY_EXPORTERS to "[otlp/signoz, azuredataexplorer]", which adds ADX to all three
+# pipelines; without it the pipelines export to SigNoz only and the ADX exporter is never started.
+# Tables: deploy/observability/adx/setup.kql. Note: the ADX exporter is "unmaintained" upstream - it
+# works in the pinned 0.164.0 image, but re-check before upgrading the collector.
 apiVersion: v1
 kind: ConfigMap
 metadata: { name: otel-collector-config, namespace: fundoo }
@@ -47,6 +54,25 @@ data:
         sending_queue: { enabled: true, queue_size: 500 }
         retry_on_failure: { enabled: true, max_elapsed_time: 120s }
 
+      # Only used when TELEMETRY_EXPORTERS includes it. The placeholder defaults just satisfy config
+      # validation while ADX is off; real values come from the "adx-backend" secret.
+      azuredataexplorer:
+        cluster_uri: ${env:ADX_CLUSTER_URI:-https://adx-not-configured.kusto.windows.net}
+        # Service principal (Entra app) with the "Database Ingestor" role on the database.
+        tenant_id: ${env:ADX_TENANT_ID:-not-configured}
+        application_id: ${env:ADX_CLIENT_ID:-not-configured}
+        application_key: ${env:ADX_CLIENT_SECRET:-not-configured}
+        db_name: ${env:ADX_DATABASE:-fundoo_telemetry}
+        traces_table_name: OTELTraces
+        metrics_table_name: OTELMetrics
+        logs_table_name: OTELLogs
+        # Queued (batched) ingestion: cheapest; data shows up in ADX within ~30 s with the batching
+        # policy from setup.kql. SigNoz stays the place for real-time debugging.
+        ingestion_type: queued
+        timeout: 30s
+        sending_queue: { enabled: true, queue_size: 200 }
+        retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+
     extensions:
       health_check: { endpoint: 0.0.0.0:13133 }
 
@@ -58,15 +84,15 @@ data:
         traces:
           receivers: [otlp]
           processors: [memory_limiter, attributes/scrub, resource/cluster, batch]
-          exporters: [otlp/signoz]
+          exporters: ${env:TELEMETRY_EXPORTERS:-[otlp/signoz]}
         metrics:
           receivers: [otlp]
           processors: [memory_limiter, resource/cluster, batch]
-          exporters: [otlp/signoz]
+          exporters: ${env:TELEMETRY_EXPORTERS:-[otlp/signoz]}
         logs:
           receivers: [otlp]
           processors: [memory_limiter, attributes/scrub, resource/cluster, batch]
-          exporters: [otlp/signoz]
+          exporters: ${env:TELEMETRY_EXPORTERS:-[otlp/signoz]}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -79,7 +105,7 @@ spec:
       labels: { app: otel-collector }
       annotations:
         # Bump to roll the collector after editing the ConfigMap above.
-        fundoo/config-version: "1"
+        fundoo/config-version: "2"
     spec:
       containers:
         - name: collector
@@ -95,6 +121,19 @@ spec:
               valueFrom: { secretKeyRef: { name: signoz-backend, key: SIGNOZ_INSECURE, optional: true } }
             - name: SIGNOZ_INGESTION_KEY
               valueFrom: { secretKeyRef: { name: signoz-backend, key: SIGNOZ_INGESTION_KEY, optional: true } }
+            # Azure Data Explorer (optional second backend, see the header comment).
+            - name: TELEMETRY_EXPORTERS
+              valueFrom: { secretKeyRef: { name: adx-backend, key: TELEMETRY_EXPORTERS, optional: true } }
+            - name: ADX_CLUSTER_URI
+              valueFrom: { secretKeyRef: { name: adx-backend, key: ADX_CLUSTER_URI, optional: true } }
+            - name: ADX_DATABASE
+              valueFrom: { secretKeyRef: { name: adx-backend, key: ADX_DATABASE, optional: true } }
+            - name: ADX_TENANT_ID
+              valueFrom: { secretKeyRef: { name: adx-backend, key: ADX_TENANT_ID, optional: true } }
+            - name: ADX_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: adx-backend, key: ADX_CLIENT_ID, optional: true } }
+            - name: ADX_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: adx-backend, key: ADX_CLIENT_SECRET, optional: true } }
             - { name: GOMEMLIMIT, value: "180MiB" }
           readinessProbe: { httpGet: { path: /, port: 13133 }, initialDelaySeconds: 3, periodSeconds: 10 }
           livenessProbe:  { httpGet: { path: /, port: 13133 }, initialDelaySeconds: 10, periodSeconds: 20 }
